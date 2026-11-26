@@ -129,7 +129,17 @@ class RobonectClient:
             return f"{scheme}://{self.host}/json?cmd={command}&{params}"
 
         if self.scheme is None:
-            self.scheme = ["http", "https"]
+            if self.host.startswith(("http://", "https://")):
+	
+                # Host configured with an explicit scheme, e.g. "https://name.mower.online"
+	
+                scheme, self.host = self.host.rstrip("/").split("://", 1)
+	
+                self.scheme = [scheme]
+	
+            else:
+	
+                self.scheme = ["http", "https"]
 
         if command == "direct":
             # Avoid nested semaphore acquisition (re-entrancy deadlock).
@@ -167,10 +177,12 @@ class RobonectClient:
                     )
                     continue
                 elif 400 <= response.status_code < 500:
-                    # Client-side errors (auth, not found) — fail fast
-                    _LOGGER.debug(f"Client error ({response.status_code}) from {url}")
-                    self.scheme = [scheme]
-                    break
+                    # Client-side errors (e.g. 404 from a relay that only serves HTTPS)
+                    # — try next scheme; only a 200 locks the scheme
+                    _LOGGER.debug(
+                        f"Client error ({response.status_code}) from {url}, trying next scheme"
+                    )
+                    continue
                 elif response.status_code >= 500:
                     # Server-side error — log and try next scheme (if any)
                     _LOGGER.warning(
